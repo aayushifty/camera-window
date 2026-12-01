@@ -1,16 +1,1724 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#000000" />
-    <title>Henshin</title>
-    <link rel="icon" type="image/png" href="/icon.png" />
-  </head>
-  <body>
-    <canvas id="stage"></canvas>
-    <canvas id="marks"></canvas>
-    <div id="ui"></div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hand Window</title>
+<style>
+  :root {
+    --ink: #f4f1ec; --dim: #a9a49c; --bg: #0b0a0c; --panel: rgba(16, 14, 18, .78);
+    --line: rgba(255, 255, 255, .16); --accent: #e5273f;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); overflow: hidden;
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible, a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+  #start { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); z-index: 3; overflow: auto; }
+  #start[hidden] { display: none; }
+  .card { max-width: 30rem; width: 100%; }
+  .slit { height: 10px; margin-bottom: 28px; background: var(--accent); transform: skewY(-1.4deg); box-shadow: 0 0 0 2px #000, 0 0 0 3px rgba(255,255,255,.5); }
+  h1 { font-size: clamp(2.2rem, 7vw, 3.4rem); line-height: 1; margin: 0 0 14px; letter-spacing: -.02em; font-weight: 800; }
+  .card p { margin: 0 0 18px; color: var(--dim); }
+  .steps { list-style: none; margin: 0 0 26px; padding: 0; display: grid; gap: 8px; }
+  .steps li { display: grid; grid-template-columns: 7.2rem 1fr; gap: 10px; }
+  .steps b { font-weight: 600; }
+  .steps span { color: var(--dim); }
+  .primary { background: var(--accent); border: 0; border-radius: 8px; padding: 13px 22px; font-weight: 700; color: #fff; min-height: 46px; }
+  .primary:hover { filter: brightness(1.1); }
+  .primary:disabled { opacity: .6; cursor: progress; }
+  .link { background: none; border: 0; padding: 12px 6px; margin-left: 10px; text-decoration: underline; color: var(--ink); min-height: 44px; }
+  .note { font-size: 13px; margin-top: 18px !important; }
+  #err { color: #ff9aa6; font-weight: 600; min-height: 1.4em; margin: 16px 0 0; }
+
+  #hud { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; display: grid; justify-items: center; gap: 8px;
+    padding: 0 16px calc(14px + env(safe-area-inset-bottom)); pointer-events: none; }
+  #hud[hidden] { display: none; }
+  #hint { background: var(--panel); padding: 6px 12px; border-radius: 6px; text-align: center; max-width: 100%; }
+  .bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 6px; pointer-events: auto; max-width: 100%; }
+  .bar button { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 8px 12px; min-height: 40px; }
+  .bar button:hover { border-color: var(--line); }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: #111; font-weight: 600; }
+  .bar .sep { width: 1px; background: var(--line); margin: 4px 2px; }
+  #rec.on { background: var(--accent); color: #fff; font-weight: 600; }
+  #status { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 16px; z-index: 2; font-size: 13px; background: var(--panel);
+    padding: 4px 10px; border-radius: 6px; display: flex; gap: 8px; align-items: center; max-width: calc(100% - 32px); }
+  #status[hidden] { display: none; }
+  #retry { background: none; border: 0; text-decoration: underline; padding: 0; }
+  #retry[hidden] { display: none; }
+  @media (max-width: 480px) { .steps li { grid-template-columns: 1fr; gap: 0; } .link { margin-left: 0; } }
+</style>
+</head>
+<body>
+<canvas id="stage" width="1280" height="720" aria-label="Your camera with the hand window effect"></canvas>
+
+<section id="start">
+  <div class="card">
+    <div class="slit"></div>
+    <h1>Hand Window</h1>
+    <p>Stretch a window between your hands. Inside it, you are a drawn character.</p>
+    <ul class="steps">
+      <li><b>Pinch both hands</b><span>a thin band opens between them</span></li>
+      <li><b>Open and spread</b><span>the band widens, then takes over the frame</span></li>
+      <li><b>Cover the lens</b><span>uncover to land on the next look</span></li>
+      <li><b>Pinch again</b><span>back to the band; drop your hands to close it</span></li>
+    </ul>
+    <button class="primary" id="go">Start camera</button><button class="link" id="demo">Try demo without a camera</button>
+    <p id="err" role="alert"></p>
+    <p class="note">Your video stays on this device. The tracking library and models download once from public CDNs.</p>
+  </div>
+</section>
+
+<div id="status" hidden><span id="statusText"></span><button id="retry" hidden>Retry</button></div>
+<div id="hud" hidden>
+  <div id="hint" aria-live="polite"></div>
+  <div class="bar" role="toolbar" aria-label="Controls">
+    <button data-look="0" aria-pressed="true">Iron Man</button>
+    <button data-look="1" aria-pressed="false">Naruto</button>
+    <button data-look="2" aria-pressed="false">Sage Naruto</button>
+    <button data-look="3" aria-pressed="false">Spider-Noir</button>
+    <span class="sep"></span>
+    <button id="full">Full frame</button>
+    <button id="rec">Record</button>
+  </div>
+</div>
+
+<script type="module">
+const VISION = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODELS = 'https://storage.googleapis.com/mediapipe-models';
+const HAND_MODEL = `${MODELS}/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`;
+const FACE_MODEL = `${MODELS}/face_landmarker/face_landmarker/float16/1/face_landmarker.task`;
+
+// Tuning. These are first guesses, tested on a scripted demo and stills rather than live hands.
+const PINCH_RATIO = 0.35;      // thumb-index gap / palm length
+const TAKEOVER_AREA = 0.18;    // share of the frame the window must cover
+const HAND_LOST_MS = 350;
+const FACE_LOST_MS = 500;
+const LOOKS = ['Iron Man', 'Naruto', 'Sage Naruto', 'Spider-Noir'];
+
+const $ = id => document.getElementById(id);
+const stage = $('stage');
+const ctx = stage.getContext('2d', { alpha: false });
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => t * t * (3 - 2 * t);
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+
+let W = 1280, H = 720, source = null, look = 0, flashAt = -1e9;
+const params = new URLSearchParams(location.search);
+
+/* ---------- face and hand state ---------- */
+
+const OVAL = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+const LIPS_IN = [78,191,80,81,82,13,312,311,310,415,308,324,318,402,317,14,87,178,88,95];
+const BROW_A = [70,63,105,66,107], BROW_B = [300,293,334,296,336];
+const EXTRA_NARUTO = [8, 9, 151, 117, 118, 119, 123, 147, 187, 192, 346, 347, 348, 352, 376, 411, 416, 160, 161, 144, 153, 385, 387, 373, 380];
+const USED = [...new Set([...OVAL, ...LIPS_IN, ...BROW_A, ...BROW_B, ...EXTRA_NARUTO, 1,168,61,291,13,14,205,425,263,362,386,374,33,133,159,145,468,473])];
+const HAND_IDX = [0, 4, 8, 9];
+
+const faceTgt = new Float32Array(478 * 2), faceCur = new Float32Array(478 * 2);
+let faceSeen = -1e9;
+const slots = [newSlot(), newSlot()];
+function newSlot() { return { seen: -1e9, tgt: {}, cur: {} }; }
+
+function setFace(lm, now) {           // lm: index -> {x,y} normalised, unmirrored
+  const fresh = now - faceSeen > FACE_LOST_MS;
+  for (const i of USED) {
+    const p = lm[i]; if (!p) continue;
+    faceTgt[i * 2] = (1 - p.x) * W; faceTgt[i * 2 + 1] = p.y * H;
+    if (fresh) { faceCur[i * 2] = faceTgt[i * 2]; faceCur[i * 2 + 1] = faceTgt[i * 2 + 1]; }
+  }
+  faceSeen = now;
+}
+
+// Slower machines deliver hand results further apart, so "lost" has to stretch with the real gap.
+let handAt = null, handGap = 0;
+const staleAfter = base => Math.max(base, handGap * 2.5);
+
+function setHands(list, now) {        // list: array of landmark arrays/maps, normalised and unmirrored
+  if (handAt != null) {
+    const gap = Math.min(now - handAt, 1500);   // capped so a hidden tab can't stretch it
+    handGap = handGap ? lerp(handGap, gap, .25) : gap;
+  }
+  handAt = now;
+  const mapped = list.map(lm => {
+    const m = {};
+    for (const i of HAND_IDX) m[i] = [(1 - lm[i].x) * W, lm[i].y * H];
+    return m;
+  }).sort((a, b) => a[0][0] - b[0][0]);
+  const put = (slot, m) => {
+    if (now - slot.seen > staleAfter(HAND_LOST_MS)) for (const i of HAND_IDX) slot.cur[i] = [...m[i]];
+    slot.tgt = m; slot.seen = now;
+  };
+  if (mapped.length >= 2) { put(slots[0], mapped[0]); put(slots[1], mapped[mapped.length - 1]); }
+  else if (mapped.length === 1) {
+    const live = slots.map(s => now - s.seen <= staleAfter(HAND_LOST_MS) ? dist(s.tgt[0], mapped[0][0]) : Infinity);
+    const i = live[0] === Infinity && live[1] === Infinity ? (mapped[0][0][0] < W / 2 ? 0 : 1) : (live[0] <= live[1] ? 0 : 1);
+    put(slots[i], mapped[0]);
+  }
+}
+
+function smooth() {
+  const scale = 1 / Math.max(W, H);
+  for (const s of slots) for (const i of HAND_IDX) {
+    if (!s.tgt[i] || !s.cur[i]) continue;
+    const k = clamp(.25 + dist(s.cur[i], s.tgt[i]) * scale * 8, .25, .9);
+    s.cur[i][0] = lerp(s.cur[i][0], s.tgt[i][0], k);
+    s.cur[i][1] = lerp(s.cur[i][1], s.tgt[i][1], k);
+  }
+  for (const i of USED) {
+    const a = i * 2, b = a + 1;
+    const k = clamp(.25 + Math.hypot(faceTgt[a] - faceCur[a], faceTgt[b] - faceCur[b]) * scale * 8, .25, .9);
+    faceCur[a] = lerp(faceCur[a], faceTgt[a], k);
+    faceCur[b] = lerp(faceCur[b], faceTgt[b], k);
+  }
+}
+
+const F = i => [faceCur[i * 2], faceCur[i * 2 + 1]];
+const handsPresent = now => slots.every(s => now - s.seen <= staleAfter(HAND_LOST_MS));
+const isPinched = s => dist(s.tgt[4], s.tgt[8]) / Math.max(1, dist(s.tgt[0], s.tgt[9])) < PINCH_RATIO;
+const bothPinched = now => handGap > 0 && slots.every(s => now - s.seen <= staleAfter(200) && isPinched(s));   // one result alone gives no gap to judge by
+
+/* ---------- window state machine ---------- */
+
+const win = { state: 'idle', t0: 0, from: null, q: null, pinchSince: null };
+
+function liveQuad() {
+  const edge = s => {
+    const a = s.cur[4], b = s.cur[8];
+    let [top, bot] = a[1] <= b[1] ? [[...a], [...b]] : [[...b], [...a]];
+    if (bot[1] - top[1] < 8) { const m = (top[1] + bot[1]) / 2; top[1] = m - 4; bot[1] = m + 4; }
+    return [top, bot];
+  };
+  const [lt, lb] = edge(slots[0]), [rt, rb] = edge(slots[1]);
+  return [lt, rt, rb, lb];
+}
+function quadArea(q) {
+  let a = 0;
+  for (let i = 0; i < 4; i++) { const p = q[i], n = q[(i + 1) % 4]; a += p[0] * n[1] - n[0] * p[1]; }
+  return Math.abs(a) / 2 / (W * H);
+}
+const fullQuad = () => { const o = W * .12; return [[-o, -o], [W + o, -o], [W + o, H + o], [-o, H + o]]; };
+const bandQuad = () => [[W * .08, H * .46], [W * .92, H * .46], [W * .92, H * .54], [W * .08, H * .54]];
+const lerpQuad = (a, b, ts) => a.map((p, i) => { const t = ts.length ? ts[i] : ts; return [lerp(p[0], b[i][0], t), lerp(p[1], b[i][1], t)]; });
+
+function go(state, now) {
+  win.state = state; win.t0 = now; win.from = win.q ? win.q.map(p => [...p]) : null;
+  updateHint();
+}
+
+function step(now) {
+  const both = handsPresent(now);
+  win.pinchSince = bothPinched(now) ? (win.pinchSince ?? now) : null;
+  const pinched = win.pinchSince == null ? 0 : now - win.pinchSince;
+  const age = now - win.t0;
+  switch (win.state) {
+    case 'idle':
+      if (pinched >= 90 && both) { win.q = liveQuad(); go('held', now); }
+      break;
+    case 'held':
+      if (!both) { go('closing', now); break; }
+      win.q = liveQuad();
+      if (age >= 500 && quadArea(win.q) >= TAKEOVER_AREA) go('opening', now);
+      break;
+    case 'opening': {
+      // Corners leave at different times, so the edge sweeps across on a diagonal.
+      const delays = [190, 0, 70, 130], full = fullQuad();
+      win.q = win.from.map((p, i) => {
+        const t = ease(clamp((age - delays[i]) / (550 - delays[i]), 0, 1));
+        return [lerp(p[0], full[i][0], t), lerp(p[1], full[i][1], t)];
+      });
+      if (age >= 550) { win.q = full; go('full', now); }
+      break;
+    }
+    case 'full':
+      win.q = fullQuad();
+      if (pinched >= 120 && age >= 1200) go('returning', now);
+      break;
+    case 'returning': {
+      if (!both) { go('closing', now); break; }
+      const t = ease(clamp(age / 450, 0, 1)), live = liveQuad();
+      win.q = win.from.map((p, i) => [lerp(p[0], live[i][0], t), lerp(p[1], live[i][1], t)]);
+      if (age >= 450) { win.q = live; go('held', now); }
+      break;
+    }
+    case 'closing': {
+      const f = win.from, l = mid(f[0], f[3]), r = mid(f[1], f[2]);
+      win.q = lerpQuad(f, [l, r, r, l], ease(clamp(age / 220, 0, 1)));
+      if (age >= 220) { win.q = null; go('idle', now); }
+      break;
+    }
+  }
+}
+
+function toggleFull() {
+  const now = performance.now();
+  if (win.state === 'full') return go('closing', now);
+  if (win.state === 'opening' || win.state === 'returning') return;
+  if (!win.q) win.q = bandQuad();
+  go('opening', now);
+}
+
+/* ---------- stylise shader ---------- */
+
+const styl = (() => {
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: false });
+  let ok = false, uLook, uPx, tex;
+  if (gl) {
+    const vs = `#version 300 es
+      out vec2 v;
+      void main() {
+        vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+        v = vec2(1. - p.x, p.y);          // mirrored, and row 0 of the upload is the top
+        gl_Position = vec4(p.x * 2. - 1., 1. - p.y * 2., 0., 1.);
+      }`;
+    const fs = `#version 300 es
+      precision highp float;
+      in vec2 v; out vec4 o;
+      uniform sampler2D tex; uniform vec2 px; uniform int look;
+      float L(vec3 c) { return dot(c, vec3(.299, .587, .114)); }
+      vec3 S(vec2 d) { return texture(tex, v + d * px).rgb; }
+      vec3 sat(vec3 c, float s) { return mix(vec3(L(c)), c, s); }
+      void main() {
+        vec3 c = S(vec2(0.0));
+        float l = L(c);
+        float dist = length(v - 0.5);
+        float vign = 1.0 - smoothstep(0.40, 0.96, dist) * 0.28;
+        if (look == 0) {
+          // Iron Man (MCU Stark Industries): High-Tech Cinematic Live-Action Grade
+          // High dynamic range contrast, deep metallic shadows, vibrant crimson & gold grading, subtle film grain
+          vec3 graded = sat(c, 1.20);
+          graded = pow(graded, vec3(1.10));
+          graded.r = mix(graded.r, pow(graded.r, 0.92) * 1.08, 0.45);
+          graded.b = mix(graded.b, pow(graded.b, 1.04) * 0.98, 0.25);
+          float grain = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.012;
+          o = vec4(clamp(graded * vign + grain, 0.0, 1.0), 1.0);
+        } else if (look == 1) {
+          // Naruto Shippuden: Studio Pierrot High-Definition Anime Cinema Grade
+          // Crystal-clear sharpness, radiant golden sunlit tones, vibrant anime colors
+          vec3 warm = sat(c, 1.22);
+          warm *= vec3(1.04, 1.01, 0.96);
+          warm = pow(warm, vec3(1.04));
+          o = vec4(clamp(warm * vign, 0.0, 1.0), 1.0);
+        } else if (look == 2) {
+          // Sage Mode Naruto: Golden Mount Myoboku Chakra Atmosphere
+          vec3 warm = sat(c, 1.25);
+          warm *= vec3(1.06, 1.02, 0.92);
+          warm = pow(warm, vec3(1.06));
+          o = vec4(clamp(warm * vign, 0.0, 1.0), 1.0);
+        } else {
+          // Spider-Noir: 1930s Silver-Halide High-Contrast Monochrome Cinema
+          float bw = pow(l, 1.25);
+          float grain = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.035;
+          o = vec4(vec3(clamp(bw * vign + grain, 0.0, 1.0)), 1.0);
+        }
+      }`;
+    const compile = (type, src) => {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    try {
+      const prog = gl.createProgram();
+      gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+      gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      gl.useProgram(prog);
+      uLook = gl.getUniformLocation(prog, 'look'); uPx = gl.getUniformLocation(prog, 'px');
+      tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      for (const [k, val] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, val);
+      ok = true;
+      canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); ok = false; });
+    } catch (e) { console.warn('Stylise shader unavailable, using canvas filters', e); }
+  }
+  const flat = document.createElement('canvas'), fctx = flat.getContext('2d');
+  const FILTERS = ['contrast(1.15) saturate(1.22)', 'contrast(1.1) brightness(1.04) saturate(1.25)', 'contrast(1.12) brightness(1.05) saturate(1.28)', 'grayscale(1) contrast(1.35)'];
+  return {
+    get gl() { return ok; },
+    render(el, w, h, which) {
+      if (ok) {
+        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el);
+        gl.uniform1i(uLook, which); gl.uniform2f(uPx, 1 / w, 1 / h);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return canvas;
+      }
+      if (flat.width !== w || flat.height !== h) { flat.width = w; flat.height = h; }
+      fctx.setTransform(-1, 0, 0, 1, w, 0);
+      fctx.filter = FILTERS[which];
+      fctx.drawImage(el, 0, 0, w, h);
+      return flat;
+    },
+  };
+})();
+
+/* ---------- drawn looks, positioned from the face landmarks ---------- */
+
+function faceFrame() {
+  const top = F(10), chin = F(152), l = F(234), r = F(454);
+  const c = mid(top, chin);
+  const ux = [(r[0] - l[0]) / 2, (r[1] - l[1]) / 2], uy = [(chin[0] - top[0]) / 2, (chin[1] - top[1]) / 2];
+  return { c, ux, uy, roll: Math.atan2(-uy[0], uy[1]), at: (fx, fy) => [c[0] + ux[0] * fx + uy[0] * fy, c[1] + ux[1] * fx + uy[1] * fy] };
+}
+function trace(points, close = true) {
+  ctx.beginPath();
+  points.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  if (close) ctx.closePath();
+}
+function ovalPath(center, scale, topBoost = 0) {
+  const pts = OVAL.map(i => {
+    const p = F(i), up = p[1] < center[1] ? topBoost : 0;
+    return [center[0] + (p[0] - center[0]) * (scale + up), center[1] + (p[1] - center[1]) * (scale + up)];
+  });
+  ctx.beginPath();
+  let m = mid(pts[pts.length - 1], pts[0]);
+  ctx.moveTo(m[0], m[1]);
+  pts.forEach((p, i) => { m = mid(p, pts[(i + 1) % pts.length]); ctx.quadraticCurveTo(p[0], p[1], m[0], m[1]); });
+  ctx.closePath();
+}
+function eyeOf(outer, inner, up, down) {
+  const a = F(outer), b = F(inner), width = dist(a, b);
+  return { c: mid(a, b), hw: width / 2, a, b, open: clamp((dist(F(up), F(down)) / Math.max(1, width)) / .28, 0, 1) };
+}
+
+/* ---------- iron man (mcu stark industries mark armor faceplate) ---------- */
+
+// Face-only helmet shell perimeter (covers face from forehead to chin, strictly face)
+function ironManFaceOutline(fr) {
+  const top = fr.at(0, -1.06);
+  const chin = fr.at(0, 0.98);
+  const lJaw = fr.at(-0.76, 0.58), rJaw = fr.at(0.76, 0.58);
+  const lTemple = fr.at(-0.84, -0.32), rTemple = fr.at(0.84, -0.32);
+  const lBrow = fr.at(-0.62, -0.88), rBrow = fr.at(0.62, -0.88);
+
+  ctx.beginPath();
+  ctx.moveTo(top[0], top[1]);
+  // Right brow and temple
+  ctx.quadraticCurveTo(rBrow[0], rBrow[1], rTemple[0], rTemple[1]);
+  // Down right cheek to jaw corner
+  ctx.lineTo(rJaw[0], rJaw[1]);
+  // Taper to chin
+  ctx.lineTo(fr.at(0.32, 0.92)[0], fr.at(0.32, 0.92)[1]);
+  ctx.lineTo(chin[0], chin[1]);
+  ctx.lineTo(fr.at(-0.32, 0.92)[0], fr.at(-0.32, 0.92)[1]);
+  // Up left jaw
+  ctx.lineTo(lJaw[0], lJaw[1]);
+  ctx.lineTo(lTemple[0], lTemple[1]);
+  // Left brow to top
+  ctx.quadraticCurveTo(lBrow[0], lBrow[1], top[0], top[1]);
+  ctx.closePath();
+}
+
+// Gold Faceplate Shield Path (the iconic center faceplate)
+function ironManGoldPlatePath(fr) {
+  // Key anatomical anchor points
+  const browCenter = fr.at(0, -0.68);
+  const lBrowDip = fr.at(-0.38, -0.62), rBrowDip = fr.at(0.38, -0.62);
+  const lTempleHinge = fr.at(-0.74, -0.35), rTempleHinge = fr.at(0.74, -0.35);
+  const lCheekWing = fr.at(-0.75, 0.16), rCheekWing = fr.at(0.75, 0.16);
+  const lJawCut = fr.at(-0.48, 0.64), rJawCut = fr.at(0.48, 0.64);
+  const lChinCorner = fr.at(-0.24, 0.94), rChinCorner = fr.at(0.24, 0.94);
+  const chinCenter = fr.at(0, 0.96);
+
+  ctx.beginPath();
+  ctx.moveTo(browCenter[0], browCenter[1]);
+  // Right brow ridge
+  ctx.lineTo(rBrowDip[0], rBrowDip[1]);
+  ctx.lineTo(rTempleHinge[0], rTempleHinge[1]);
+  ctx.lineTo(rCheekWing[0], rCheekWing[1]);
+  ctx.lineTo(rJawCut[0], rJawCut[1]);
+  ctx.lineTo(rChinCorner[0], rChinCorner[1]);
+  ctx.lineTo(chinCenter[0], chinCenter[1]);
+  ctx.lineTo(lChinCorner[0], lChinCorner[1]);
+  ctx.lineTo(lJawCut[0], lJawCut[1]);
+  ctx.lineTo(lCheekWing[0], lCheekWing[1]);
+  ctx.lineTo(lTempleHinge[0], lTempleHinge[1]);
+  ctx.lineTo(lBrowDip[0], lBrowDip[1]);
+  ctx.closePath();
+}
+
+// Glowing Arc-Reactor Powered LED Eyes
+function drawIronManEye(e, fr, isRight, size) {
+  const s = isRight ? 1 : -1;
+  const ux = [fr.ux[0] / Math.hypot(fr.ux[0], fr.ux[1]), fr.ux[1] / Math.hypot(fr.ux[0], fr.ux[1])];
+  const uy = [fr.uy[0] / Math.hypot(fr.uy[0], fr.uy[1]), fr.uy[1] / Math.hypot(fr.uy[0], fr.uy[1])];
+
+  const openness = lerp(0.35, 1.0, e.open);
+  const squintDip = (1 - openness) * e.hw * 0.35;
+
+  const pt = (lx, ly) => [
+    e.c[0] + (ux[0] * lx * s + uy[0] * ly) * e.hw,
+    e.c[1] + (ux[1] * lx * s + uy[1] * ly) * e.hw
+  ];
+
+  // Sharp trapezoidal aerodynamic eye contour
+  const pInner = pt(-0.72, 0.12);
+  const pBrowMid = pt(-0.15, -0.42 + squintDip);
+  const pTempleTop = pt(0.95, -0.48 + squintDip);
+  const pTempleOuter = pt(1.15, -0.15);
+  const pCheekOuter = pt(0.85, 0.32 - squintDip * 0.4);
+  const pCheekInner = pt(-0.25, 0.38 - squintDip * 0.4);
+
+  const traceEyeSlit = () => {
+    ctx.beginPath();
+    ctx.moveTo(pInner[0], pInner[1]);
+    ctx.lineTo(pBrowMid[0], pBrowMid[1]);
+    ctx.lineTo(pTempleTop[0], pTempleTop[1]);
+    ctx.lineTo(pTempleOuter[0], pTempleOuter[1]);
+    ctx.lineTo(pCheekOuter[0], pCheekOuter[1]);
+    ctx.lineTo(pCheekInner[0], pCheekInner[1]);
+    ctx.closePath();
+  };
+
+  // 1. Cyan Bloom aura radiating onto gold faceplate
+  ctx.save();
+  ctx.shadowColor = '#06b6d4';
+  ctx.shadowBlur = Math.max(14, size * 0.08);
+  ctx.fillStyle = 'rgba(6, 182, 212, 0.45)';
+  traceEyeSlit();
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Beveled Dark Recessed Eye Socket
+  ctx.save();
+  ctx.strokeStyle = '#180e03';
+  ctx.lineWidth = Math.max(2, size * 0.014);
+  ctx.lineJoin = 'miter';
+  ctx.miterLimit = 2;
+  traceEyeSlit();
+  ctx.stroke();
+
+  ctx.fillStyle = '#060302';
+  traceEyeSlit();
+  ctx.fill();
+  ctx.restore();
+
+  // 3. Electric Luminescent Arc Core
+  ctx.save();
+  traceEyeSlit();
+  ctx.clip();
+
+  const eg = ctx.createLinearGradient(pTempleTop[0], pTempleTop[1], pCheekInner[0], pCheekInner[1]);
+  eg.addColorStop(0, '#ffffff');
+  eg.addColorStop(0.35, '#cffafe');
+  eg.addColorStop(0.7, '#38bdf8');
+  eg.addColorStop(1, '#0284c7');
+  ctx.fillStyle = eg;
+  traceEyeSlit();
+  ctx.fill();
+
+  // Intense white-hot center filament
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(2, e.hw * 0.22);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(pInner[0], pInner[1]);
+  ctx.lineTo(pTempleOuter[0], pTempleOuter[1]);
+  ctx.stroke();
+
+  // Horizontal specular flare
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.beginPath();
+  ctx.ellipse(e.c[0], e.c[1], e.hw * 0.8, Math.max(1.8, e.hw * 0.12), fr.roll, 0, 7);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawIronMan(fr) {
+  const size = Math.hypot(fr.uy[0], fr.uy[1]);
+  if (size < 5) return;
+
+  // 1. Realistic Contact Drop Shadow onto Real Face / Neck / Hair (Face-only, sits ON user's face)
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+  ctx.shadowBlur = Math.max(10, size * 0.07);
+  ctx.shadowOffsetY = size * 0.02;
+  ctx.fillStyle = '#120204';
+  ironManFaceOutline(fr);
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Outer Candy-Apple Metallic Red Helmet Shell
+  ctx.save();
+  ironManFaceOutline(fr);
+  ctx.clip();
+
+  // Multi-stop 3D spherical metallic red gradient
+  const redGrad = ctx.createRadialGradient(fr.c[0], fr.c[1] - size * 0.45, size * 0.1, fr.c[0], fr.c[1], size * 1.3);
+  redGrad.addColorStop(0, '#e5192d');
+  redGrad.addColorStop(0.35, '#a60a1a');
+  redGrad.addColorStop(0.72, '#5a030e');
+  redGrad.addColorStop(1, '#1f0105');
+  ctx.fillStyle = redGrad;
+  ctx.fillRect(fr.c[0] - size * 2, fr.c[1] - size * 2, size * 4, size * 4);
+
+  // Clear-coat car-lacquer top specular sheen
+  const fore = fr.at(0, -0.85);
+  const redSheen = ctx.createRadialGradient(fore[0], fore[1], 0, fore[0], fore[1], size * 0.6);
+  redSheen.addColorStop(0, 'rgba(255, 215, 225, 0.48)');
+  redSheen.addColorStop(0.4, 'rgba(255, 120, 140, 0.18)');
+  redSheen.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = redSheen;
+  ctx.beginPath(); ctx.ellipse(fore[0], fore[1], size * 0.58, size * 0.32, fr.roll, 0, 7); ctx.fill();
+
+  // Forehead armor split line & titanium hex screws
+  const fSeamL = fr.at(-0.55, -0.82), fSeamR = fr.at(0.55, -0.82);
+  ctx.strokeStyle = '#2b0207';
+  ctx.lineWidth = Math.max(1.8, size * 0.012);
+  ctx.beginPath(); ctx.moveTo(fSeamL[0], fSeamL[1]); ctx.lineTo(fSeamR[0], fSeamR[1]); ctx.stroke();
+
+  // Titanium hex bolts on red helmet
+  for (const bx of [-0.42, 0.42]) {
+    const bp = fr.at(bx, -0.82);
+    ctx.fillStyle = '#22252a';
+    ctx.beginPath(); ctx.arc(bp[0], bp[1], Math.max(1.8, size * 0.013), 0, 7); ctx.fill();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath(); ctx.arc(bp[0] - 0.5, bp[1] - 0.5, Math.max(1.2, size * 0.009), 0, 7); ctx.fill();
+  }
+
+  // 3. Titanium-Gold Faceplate Armor (Snaps seamlessly into the red shell)
+  ctx.save();
+  // Drop shadow cast by gold faceplate into red shell recession
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = Math.max(8, size * 0.05);
+  ctx.fillStyle = '#2a1403';
+  ironManGoldPlatePath(fr);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ironManGoldPlatePath(fr);
+  ctx.clip();
+
+  // Polished Titanium Gold Anisotropic Gradient
+  const chinP = fr.at(0, 0.96);
+  const goldGrad = ctx.createLinearGradient(fore[0], fore[1] + size * 0.2, chinP[0], chinP[1]);
+  goldGrad.addColorStop(0, '#fff4cc');
+  goldGrad.addColorStop(0.18, '#fbbf24');
+  goldGrad.addColorStop(0.48, '#d97706');
+  goldGrad.addColorStop(0.78, '#92400e');
+  goldGrad.addColorStop(1, '#451a03');
+  ctx.fillStyle = goldGrad;
+  ctx.fillRect(fr.c[0] - size * 2, fr.c[1] - size * 2, size * 4, size * 4);
+
+  // Brushed Titanium Anisotropic Highlights (CNC machined metal sheen)
+  const gStep = Math.max(2, size * 0.01);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+  for (let y = fr.c[1] - size; y < fr.c[1] + size; y += gStep * 2) {
+    ctx.fillRect(fr.c[0] - size, y, size * 2, gStep * 0.7);
+  }
+
+  // Volumetric Cheekbone & Brow Highlights
+  const noseTop = fr.at(0, -0.4), noseTip = F(1);
+  const noseGrad = ctx.createLinearGradient(noseTop[0], noseTop[1], noseTip[0], noseTip[1]);
+  noseGrad.addColorStop(0, 'rgba(255, 250, 220, 0.6)');
+  noseGrad.addColorStop(1, 'rgba(255, 250, 220, 0.1)');
+  ctx.strokeStyle = noseGrad;
+  ctx.lineWidth = Math.max(2.5, size * 0.035);
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(noseTop[0], noseTop[1]); ctx.lineTo(noseTip[0], noseTip[1]); ctx.stroke();
+
+  // Lateral Nose Breather Ports
+  for (const s of [-1, 1]) {
+    const v1 = fr.at(s * 0.18, 0.18), v2 = fr.at(s * 0.12, 0.32);
+    ctx.strokeStyle = '#261203';
+    ctx.lineWidth = Math.max(1.8, size * 0.015);
+    ctx.beginPath(); ctx.moveTo(v1[0], v1[1]); ctx.lineTo(v2[0], v2[1]); ctx.stroke();
+  }
+
+  // Horizontal Mouth Vent Slot
+  const mL = fr.at(-0.28, 0.58), mR = fr.at(0.28, 0.58);
+  ctx.strokeStyle = '#1a0808';
+  ctx.lineWidth = Math.max(2.2, size * 0.02);
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(mL[0], mL[1]); ctx.lineTo(mR[0], mR[1]); ctx.stroke();
+
+  // Mouth vent inner grille ribs
+  ctx.strokeStyle = 'rgba(255, 235, 180, 0.4)';
+  ctx.lineWidth = 1.2;
+  for (let x = -0.22; x <= 0.22; x += 0.055) {
+    const gp = fr.at(x, 0.58);
+    ctx.beginPath(); ctx.moveTo(gp[0], gp[1] - size * 0.012); ctx.lineTo(gp[0], gp[1] + size * 0.012); ctx.stroke();
+  }
+
+  // Chin Accent Plate & Center Crease
+  const cTop = fr.at(0, 0.76), cBot = fr.at(0, 0.95);
+  ctx.strokeStyle = '#261203';
+  ctx.lineWidth = Math.max(1.8, size * 0.014);
+  ctx.beginPath(); ctx.moveTo(cTop[0], cTop[1]); ctx.lineTo(cBot[0], cBot[1]); ctx.stroke();
+
+  // Triangular Cheek Exhaust Vents
+  for (const s of [-1, 1]) {
+    const cv1 = fr.at(s * 0.62, 0.36), cv2 = fr.at(s * 0.52, 0.50), cv3 = fr.at(s * 0.68, 0.48);
+    ctx.fillStyle = '#1c0c03';
+    ctx.beginPath(); ctx.moveTo(cv1[0], cv1[1]); ctx.lineTo(cv2[0], cv2[1]); ctx.lineTo(cv3[0], cv3[1]); ctx.closePath(); ctx.fill();
+  }
+
+  ctx.restore(); // end gold plate clip
+
+  // 4. Gold Plate Beveled Seam Line
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 250, 210, 0.7)';
+  ctx.lineWidth = Math.max(1.2, size * 0.008);
+  ironManGoldPlatePath(fr);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#211003';
+  ctx.lineWidth = Math.max(1.8, size * 0.014);
+  ironManGoldPlatePath(fr);
+  ctx.stroke();
+  ctx.restore();
+
+  // 5. Circular Ear / Jaw Actuator Pivot Pods (at landmarks 234 & 454)
+  for (const s of [-1, 1]) {
+    const pod = fr.at(s * 0.82, 0.38);
+    const pr = Math.max(5, size * 0.08);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+    ctx.shadowBlur = 6;
+    ctx.fillStyle = '#1a0408';
+    ctx.beginPath(); ctx.arc(pod[0], pod[1], pr * 1.15, 0, 7); ctx.fill();
+    ctx.restore();
+
+    // Concentric gold/red rings
+    const pg = ctx.createLinearGradient(pod[0] - pr, pod[1] - pr, pod[0] + pr, pod[1] + pr);
+    pg.addColorStop(0, '#fef08a'); pg.addColorStop(0.5, '#ca8a04'); pg.addColorStop(1, '#451a03');
+    ctx.fillStyle = pg;
+    ctx.beginPath(); ctx.arc(pod[0], pod[1], pr, 0, 7); ctx.fill();
+
+    ctx.fillStyle = '#7f1d1d';
+    ctx.beginPath(); ctx.arc(pod[0], pod[1], pr * 0.65, 0, 7); ctx.fill();
+
+    // Center hex pivot
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath(); ctx.arc(pod[0] - 1, pod[1] - 1, pr * 0.32, 0, 7); ctx.fill();
+  }
+
+  ctx.restore(); // end outer shell clip
+
+  // 6. Glowing Arc Reactor Eyes
+  drawIronManEye(eyeOf(263, 362, 386, 374), fr, true, size);
+  drawIronManEye(eyeOf(33, 133, 159, 145), fr, false, size);
+}
+
+/* ---------- classic naruto uzumaki (shippuden anime replica) ---------- */
+
+// Engraved Hidden Leaf Symbol (Konoha Swirl with pointed leaf tip)
+function drawKonohaEmblem(cx, cy, r, slash = false) {
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  const traceEmblem = () => {
+    ctx.beginPath();
+    // Swirl spiral
+    ctx.arc(0, 0, r * 0.72, Math.PI * 0.25, Math.PI * 1.85);
+    ctx.quadraticCurveTo(r * 0.35, -r * 0.65, 0, -r * 0.25);
+    ctx.quadraticCurveTo(-r * 0.35, 0.05, 0, r * 0.22);
+    ctx.quadraticCurveTo(r * 0.2, r * 0.3, r * 0.05, 0.05);
+    // Leaf point on left
+    ctx.moveTo(-r * 0.68, r * 0.22);
+    ctx.lineTo(-r * 1.05, r * 0.05);
+    ctx.lineTo(-r * 0.62, -r * 0.25);
+  };
+
+  // Engraved bevel highlight (light from bottom-right)
+  ctx.save();
+  ctx.translate(0.8, 1.2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.78)';
+  ctx.lineWidth = Math.max(2, r * 0.16);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  traceEmblem();
+  ctx.stroke();
+  ctx.restore();
+
+  // Engraved dark groove
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = Math.max(2, r * 0.16);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  traceEmblem();
+  ctx.stroke();
+
+  if (slash) {
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = Math.max(2.5, r * 0.18);
+    ctx.beginPath();
+    ctx.moveTo(-r * 1.25, -r * 0.3);
+    ctx.lineTo(r * 1.25, r * 0.3);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+// 6-Rivet Konoha Forehead Protector (*Hitai-ate*) as seen in Naruto anime screenshot
+function drawNarutoHeadband(fr, size, slash = false) {
+  const headCenter = fr.at(0, -0.86);
+  const bandW = size * 1.55, bandH = size * 0.44;
+
+  ctx.save();
+  ctx.translate(headCenter[0], headCenter[1]);
+  ctx.rotate(fr.roll);
+
+  // 1. Black/Dark Navy ninja cloth wrap
+  const bg = ctx.createLinearGradient(0, -bandH * 0.5, 0, bandH * 0.5);
+  bg.addColorStop(0, '#1f1e24'); bg.addColorStop(0.5, '#121116'); bg.addColorStop(1, '#09080c');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(-bandW * 0.5, -bandH * 0.5, bandW, bandH, 6);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // 2. Curved brushed steel metal protector plate
+  const plateW = size * 0.92, plateH = size * 0.34;
+  const pg = ctx.createLinearGradient(0, -plateH * 0.5, 0, plateH * 0.5);
+  pg.addColorStop(0, '#f0f4f8');
+  pg.addColorStop(0.2, '#dbe2ec');
+  pg.addColorStop(0.65, '#a4b0bf');
+  pg.addColorStop(1, '#7e8a99');
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.7)';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = pg;
+  ctx.beginPath();
+  ctx.roundRect(-plateW * 0.5, -plateH * 0.5, plateW, plateH, 6);
+  ctx.fill();
+  ctx.restore();
+
+  // Plate border
+  ctx.strokeStyle = '#5a6472';
+  ctx.lineWidth = Math.max(1.5, size * 0.012);
+  ctx.beginPath();
+  ctx.roundRect(-plateW * 0.5, -plateH * 0.5, plateW, plateH, 6);
+  ctx.stroke();
+
+  // Specular sheen across upper metal plate
+  const sheen = ctx.createLinearGradient(-plateW * 0.4, 0, plateW * 0.4, 0);
+  sheen.addColorStop(0, 'rgba(255,255,255,0)');
+  sheen.addColorStop(0.5, 'rgba(255,255,255,0.65)');
+  sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(-plateW * 0.45, -plateH * 0.45, plateW * 0.9, plateH * 0.35);
+
+  // Exactly 6 Rivets: 3 on left edge, 3 on right edge (exact anime design!)
+  const rx = plateW * 0.42, rr = Math.max(2, size * 0.016);
+  const ySlots = [-plateH * 0.32, 0, plateH * 0.32];
+  for (const y of ySlots) {
+    for (const x of [-rx, rx]) {
+      ctx.fillStyle = '#222730';
+      ctx.beginPath(); ctx.arc(x, y + 1.2, rr, 0, 7); ctx.fill();
+      ctx.fillStyle = '#dbe2ea';
+      ctx.beginPath(); ctx.arc(x - 0.5, y - 0.5, rr * 0.85, 0, 7); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(x - 0.8, y - 0.8, rr * 0.35, 0, 7); ctx.fill();
+    }
+  }
+
+  // Engraved Hidden Leaf symbol
+  drawKonohaEmblem(0, 0, plateH * 0.36, slash);
+
+  ctx.restore();
+}
+
+// Spiky blond hair of Naruto Uzumaki
+function drawNarutoSpikyHair(fr, size) {
+  const crown = fr.at(0, -0.9);
+  ctx.save();
+  ctx.translate(crown[0], crown[1]);
+  ctx.rotate(fr.roll);
+
+  const drawSpike = (x, y, w, h, angle, isShadow = false) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    const hg = ctx.createLinearGradient(0, -h, 0, 0);
+    if (isShadow) {
+      hg.addColorStop(0, '#eab308');
+      hg.addColorStop(0.6, '#ca8a04');
+      hg.addColorStop(1, '#a16207');
+    } else {
+      hg.addColorStop(0, '#fef08a');
+      hg.addColorStop(0.5, '#facc15');
+      hg.addColorStop(1, '#d97706');
+    }
+    ctx.fillStyle = hg;
+    ctx.strokeStyle = '#281700';
+    ctx.lineWidth = Math.max(2.2, size * 0.018);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.5, 0);
+    ctx.quadraticCurveTo(-w * 0.15, -h * 0.55, 0, -h);
+    ctx.quadraticCurveTo(w * 0.15, -h * 0.55, w * 0.5, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Back shadow spikes
+  const sw = size * 0.26, sh = size * 0.65;
+  drawSpike(-size * 0.35, -size * 0.2, sw * 0.95, sh * 1.05, -0.35, true);
+  drawSpike(size * 0.35, -size * 0.2, sw * 0.95, sh * 1.05, 0.35, true);
+
+  // Top spikes radiating outward
+  drawSpike(0, -size * 0.25, sw * 1.1, sh * 1.15, 0);
+  drawSpike(-size * 0.24, -size * 0.22, sw, sh * 1.05, -0.22);
+  drawSpike(size * 0.24, -size * 0.22, sw, sh * 1.05, 0.22);
+  drawSpike(-size * 0.48, -size * 0.15, sw, sh * 0.95, -0.48);
+  drawSpike(size * 0.48, -size * 0.15, sw, sh * 0.95, 0.48);
+  drawSpike(-size * 0.68, -size * 0.05, sw, sh * 0.85, -0.78);
+  drawSpike(size * 0.68, -size * 0.05, sw, sh * 0.85, 0.78);
+
+  // Side hair tufts above ears
+  drawSpike(-size * 0.82, size * 0.22, sw * 0.85, sh * 0.72, -1.25);
+  drawSpike(size * 0.82, size * 0.22, sw * 0.85, sh * 0.72, 1.25);
+  drawSpike(-size * 0.76, size * 0.45, sw * 0.75, sh * 0.65, -1.45);
+  drawSpike(size * 0.76, size * 0.45, sw * 0.75, sh * 0.65, 1.45);
+
+  // Front locks dipping slightly over headband
+  drawSpike(-size * 0.32, size * 0.08, sw * 0.6, sh * 0.45, -0.15);
+  drawSpike(size * 0.32, size * 0.08, sw * 0.6, sh * 0.45, 0.15);
+
+  ctx.restore();
+}
+
+// Sparkling Ocean Blue Anime Eyes of Naruto Uzumaki (Tracks Real Iris!)
+function drawNarutoBlueEye(e, roll, irisCenter, isRight, size) {
+  const rx = e.hw * 1.28, ry = e.hw * 1.45 * lerp(0.28, 1.0, e.open);
+  const s = isRight ? 1 : -1;
+
+  ctx.save();
+  ctx.translate(e.c[0], e.c[1]);
+  ctx.rotate(roll);
+
+  if (e.open < 0.25) {
+    ctx.strokeStyle = '#181018';
+    ctx.lineWidth = Math.max(3, e.hw * 0.28);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-rx * 1.1, 0);
+    ctx.quadraticCurveTo(0, rx * 0.22, rx * 1.2, -rx * 0.08 * s);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // 1. Sclera
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, 7);
+  ctx.fill();
+
+  // 2. Iris Clip
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, 7);
+  ctx.clip();
+
+  // Map real iris offset into local coordinates
+  const dx = clamp((irisCenter[0] - e.c[0]) * 1.8, -rx * 0.42, rx * 0.42);
+  const dy = clamp((irisCenter[1] - e.c[1]) * 1.8, -ry * 0.32, ry * 0.32);
+  const irisR = rx * 0.74;
+
+  // Brilliant Ocean Blue Iris Gradient (exact match to anime screenshot!)
+  const bg = ctx.createRadialGradient(dx, dy, irisR * 0.18, dx, dy, irisR);
+  bg.addColorStop(0, '#38bdf8');
+  bg.addColorStop(0.35, '#0284c7');
+  bg.addColorStop(0.75, '#0369a1');
+  bg.addColorStop(1, '#082f49');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(dx, dy, irisR, 0, 7);
+  ctx.fill();
+
+  // Inner starburst spokes
+  ctx.save();
+  ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
+  ctx.lineWidth = 1.2;
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 6) {
+    ctx.beginPath();
+    ctx.moveTo(dx + Math.cos(a) * irisR * 0.35, dy + Math.sin(a) * irisR * 0.35);
+    ctx.lineTo(dx + Math.cos(a) * irisR * 0.85, dy + Math.sin(a) * irisR * 0.85);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Dark navy iris rim
+  ctx.strokeStyle = '#051928';
+  ctx.lineWidth = Math.max(1.6, irisR * 0.12);
+  ctx.stroke();
+
+  // Center black pupil
+  ctx.fillStyle = '#06131e';
+  ctx.beginPath();
+  ctx.arc(dx, dy, irisR * 0.35, 0, 7);
+  ctx.fill();
+
+  // Specular anime eye glint: crisp bright white highlight in upper-left
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(dx - irisR * 0.32, dy - irisR * 0.34, irisR * 0.24, 0, 7);
+  ctx.fill();
+
+  // Tiny subtle secondary shine
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.beginPath();
+  ctx.arc(dx + irisR * 0.28, dy + irisR * 0.28, irisR * 0.1, 0, 7);
+  ctx.fill();
+
+  ctx.restore(); // end clip
+
+  // 3. Bold Anime Upper Eyelash Contour with Wing
+  ctx.strokeStyle = '#181018';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(3, e.hw * 0.32);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx * 1.05, ry * 1.05, 0, Math.PI * 1.04, Math.PI * 1.96);
+  ctx.stroke();
+
+  // Outer lash wing
+  ctx.beginPath();
+  ctx.moveTo(s * rx * 0.95, -ry * 0.18);
+  ctx.lineTo(s * (rx * 1.25), -ry * 0.42);
+  ctx.stroke();
+
+  // Lower delicate lash
+  ctx.lineWidth = Math.max(1.2, e.hw * 0.09);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx * 0.95, ry * 1.02, 0, Math.PI * 0.22, Math.PI * 0.78);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+// Toad Sage Mode Eyes (Mount Myoboku senjutsu orange eyeshadow & golden slit pupil)
+function drawSageEye(e, roll, irisCenter, isRight, size) {
+  const rx = e.hw * 1.28, ry = e.hw * 1.45 * lerp(0.28, 1.0, e.open);
+  const s = isRight ? 1 : -1;
+
+  ctx.save();
+  ctx.translate(e.c[0], e.c[1]);
+  ctx.rotate(roll);
+
+  // 1. Mount Myoboku Toad Sage Orange Pigmentation
+  const shadowR = rx * 1.6;
+  const og = ctx.createRadialGradient(s * rx * 0.2, 0, rx * 0.5, s * rx * 0.3, 0, shadowR);
+  og.addColorStop(0, 'rgba(249, 115, 22, 0.85)');
+  og.addColorStop(0.55, 'rgba(234, 88, 12, 0.5)');
+  og.addColorStop(0.85, 'rgba(194, 65, 12, 0.2)');
+  og.addColorStop(1, 'rgba(194, 65, 12, 0)');
+  ctx.fillStyle = og;
+  ctx.beginPath();
+  ctx.ellipse(s * rx * 0.3, 0, shadowR, ry * 1.6, 0, 0, 7);
+  ctx.fill();
+
+  if (e.open < 0.25) {
+    ctx.strokeStyle = '#181018';
+    ctx.lineWidth = Math.max(3, e.hw * 0.28);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-rx * 1.1, 0);
+    ctx.quadraticCurveTo(0, rx * 0.22, rx * 1.2, -rx * 0.08 * s);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // 2. Sclera
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, 7);
+  ctx.fill();
+
+  // 3. Iris
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, 7);
+  ctx.clip();
+
+  const dx = clamp((irisCenter[0] - e.c[0]) * 1.8, -rx * 0.42, rx * 0.42);
+  const dy = clamp((irisCenter[1] - e.c[1]) * 1.8, -ry * 0.32, ry * 0.32);
+  const irisR = rx * 0.76;
+
+  // Luminous Toad Sage Golden Iris
+  const yg = ctx.createRadialGradient(dx, dy, irisR * 0.2, dx, dy, irisR);
+  yg.addColorStop(0, '#fef08a');
+  yg.addColorStop(0.4, '#eab308');
+  yg.addColorStop(0.8, '#ca8a04');
+  yg.addColorStop(1, '#854d0e');
+  ctx.fillStyle = yg;
+  ctx.beginPath();
+  ctx.arc(dx, dy, irisR, 0, 7);
+  ctx.fill();
+
+  // Dark amber rim
+  ctx.strokeStyle = '#713f12';
+  ctx.lineWidth = Math.max(1.8, irisR * 0.12);
+  ctx.stroke();
+
+  // Horizontal Toad Slit Pupil (Sage Mode icon!)
+  ctx.fillStyle = '#1c1917';
+  ctx.beginPath();
+  ctx.roundRect(dx - irisR * 0.65, dy - irisR * 0.16, irisR * 1.3, irisR * 0.32, irisR * 0.1);
+  ctx.fill();
+
+  // Specular glint
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(dx - irisR * 0.3, dy - irisR * 0.32, irisR * 0.22, 0, 7);
+  ctx.fill();
+
+  ctx.restore(); // end clip
+
+  // 4. Bold Anime Upper Eyelash Contour with Wing
+  ctx.strokeStyle = '#181018';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(3, e.hw * 0.32);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx * 1.05, ry * 1.05, 0, Math.PI * 1.04, Math.PI * 1.96);
+  ctx.stroke();
+
+  // Outer lash wing
+  ctx.beginPath();
+  ctx.moveTo(s * rx * 0.95, -ry * 0.18);
+  ctx.lineTo(s * (rx * 1.25), -ry * 0.42);
+  ctx.stroke();
+
+  // Lower delicate lash
+  ctx.lineWidth = Math.max(1.2, e.hw * 0.09);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx * 0.95, ry * 1.02, 0, Math.PI * 0.22, Math.PI * 0.78);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawNarutoCleanWhiskers(fr, size) {
+  // 3 clean, delicate curved whiskers on each cheek exactly matching the anime reference
+  ctx.save();
+  ctx.strokeStyle = '#22141c';
+  ctx.lineWidth = Math.max(1.8, size * 0.015);
+  ctx.lineCap = 'round';
+
+  const whiskers = [
+    // Left cheek: top, mid, bottom
+    [[118, 127], [-.45, .16], [-.76, .14]],
+    [[123, 234], [-.48, .28], [-.80, .27]],
+    [[147, 132], [-.44, .40], [-.74, .42]],
+    // Right cheek: top, mid, bottom
+    [[347, 356], [.45, .16], [.76, .14]],
+    [[352, 454], [.48, .28], [.80, .27]],
+    [[376, 361], [.44, .40], [.74, .42]],
+  ];
+
+  for (const [lmIdxs, f1, f2] of whiskers) {
+    const p1 = (faceCur[lmIdxs[0] * 2] && !isNaN(faceCur[lmIdxs[0] * 2])) ? F(lmIdxs[0]) : fr.at(f1[0], f1[1]);
+    const p2 = (faceCur[lmIdxs[1] * 2] && !isNaN(faceCur[lmIdxs[1] * 2])) ? F(lmIdxs[1]) : fr.at(f2[0], f2[1]);
+    const midPt = mid(p1, p2);
+    const dip = [fr.uy[0] * 0.025, fr.uy[1] * 0.025];
+    ctx.beginPath();
+    ctx.moveTo(p1[0], p1[1]);
+    ctx.quadraticCurveTo(midPt[0] + dip[0], midPt[1] + dip[1], p2[0], p2[1]);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawNarutoJacketCollar(fr, size) {
+  const chin = F(152);
+  const collarW = size * 1.3, collarH = size * 0.55;
+
+  ctx.save();
+  ctx.translate(chin[0], chin[1] + size * 0.12);
+  ctx.rotate(fr.roll);
+
+  // Black high-collar track jacket
+  ctx.fillStyle = '#18181f';
+  ctx.beginPath();
+  ctx.roundRect(-collarW * 0.5, 0, collarW, collarH, [12, 12, 4, 4]);
+  ctx.fill();
+
+  // Orange inner collar piping
+  ctx.strokeStyle = '#f97316';
+  ctx.lineWidth = Math.max(2.5, size * 0.02);
+  ctx.beginPath();
+  ctx.moveTo(-collarW * 0.45, 0);
+  ctx.lineTo(collarW * 0.45, 0);
+  ctx.stroke();
+
+  // Silver zipper line & pull tab
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = Math.max(2, size * 0.015);
+  ctx.beginPath();
+  ctx.moveTo(0, 0); ctx.lineTo(0, collarH); ctx.stroke();
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.beginPath();
+  ctx.arc(0, size * 0.08, Math.max(2.5, size * 0.02), 0, 7);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawNarutoClassic(fr) {
+  const size = Math.hypot(fr.uy[0], fr.uy[1]);
+  if (size < 5) return;
+
+  // 1. Full Spiky Blond Hair
+  drawNarutoSpikyHair(fr, size);
+
+  // 2. Anime Radiance & Soft Focus (Keeps User's Real Face, Expression, and Gaze Alive!)
+  ctx.save();
+  ovalPath(fr.c, 1.02, 0);
+  ctx.clip();
+  // Soft anime warmth
+  ctx.globalAlpha = 0.18;
+  const skin = ctx.createLinearGradient(0, fr.c[1] - size, 0, fr.c[1] + size);
+  skin.addColorStop(0, '#ffedd5'); skin.addColorStop(0.5, '#fed7aa'); skin.addColorStop(1, '#fdba74');
+  ctx.fillStyle = skin;
+  ctx.fillRect(fr.c[0] - size * 1.5, fr.c[1] - size * 1.5, size * 3, size * 3);
+
+  // Soft peach blush on cheekbones
+  ctx.globalAlpha = 0.22;
+  const blushLeft = fr.at(-0.48, 0.22), blushRight = fr.at(0.48, 0.22);
+  const bgL = ctx.createRadialGradient(blushLeft[0], blushLeft[1], 0, blushLeft[0], blushLeft[1], size * 0.28);
+  bgL.addColorStop(0, 'rgba(251, 146, 60, 0.5)'); bgL.addColorStop(1, 'rgba(251, 146, 60, 0)');
+  ctx.fillStyle = bgL;
+  ctx.beginPath(); ctx.arc(blushLeft[0], blushLeft[1], size * 0.28, 0, 7); ctx.fill();
+
+  const bgR = ctx.createRadialGradient(blushRight[0], blushRight[1], 0, blushRight[0], blushRight[1], size * 0.28);
+  bgR.addColorStop(0, 'rgba(251, 146, 60, 0.5)'); bgR.addColorStop(1, 'rgba(251, 146, 60, 0)');
+  ctx.fillStyle = bgR;
+  ctx.beginPath(); ctx.arc(blushRight[0], blushRight[1], size * 0.28, 0, 7); ctx.fill();
+  ctx.restore();
+
+  // 3. Naruto's Sparkling Ocean Blue Anime Eyes (Matching User's Iris Gaze!)
+  drawNarutoBlueEye(eyeOf(263, 362, 386, 374), fr.roll, F(473), true, size);
+  drawNarutoBlueEye(eyeOf(33, 133, 159, 145), fr.roll, F(468), false, size);
+
+  // 4. Anime Eyebrows
+  const dn = [fr.uy[0] * -0.09, fr.uy[1] * -0.09];
+  ctx.strokeStyle = '#2b1b06'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(2.5, size * 0.026);
+  for (const b of [BROW_A, BROW_B]) {
+    trace(b.map(i => { const p = F(i); return [p[0] + dn[0], p[1] + dn[1]]; }), false);
+    ctx.stroke();
+  }
+
+  // 5. 3 Crisp Whiskers on Each Cheek
+  drawNarutoCleanWhiskers(fr, size);
+
+  // 6. 6-Rivet Konoha Headband (*Hitai-ate*) with metal plate & engraved leaf
+  drawNarutoHeadband(fr, size, false);
+}
+
+function drawNarutoSage(fr) {
+  const size = Math.hypot(fr.uy[0], fr.uy[1]);
+  if (size < 5) return;
+
+  // 1. Spiky hair
+  drawNarutoSpikyHair(fr, size);
+
+  // 2. Anime Radiance
+  ctx.save();
+  ovalPath(fr.c, 1.02, 0);
+  ctx.clip();
+  ctx.globalAlpha = 0.18;
+  const skin = ctx.createLinearGradient(0, fr.c[1] - size, 0, fr.c[1] + size);
+  skin.addColorStop(0, '#ffedd5'); skin.addColorStop(0.5, '#fed7aa'); skin.addColorStop(1, '#fdba74');
+  ctx.fillStyle = skin;
+  ctx.fillRect(fr.c[0] - size * 1.5, fr.c[1] - size * 1.5, size * 3, size * 3);
+  ctx.restore();
+
+  // 3. Sage Mode Toad Eyes (Mount Myoboku orange eyeshadow & golden slit pupil)
+  drawSageEye(eyeOf(263, 362, 386, 374), fr.roll, F(473), true, size);
+  drawSageEye(eyeOf(33, 133, 159, 145), fr.roll, F(468), false, size);
+
+  // 4. Anime Eyebrows
+  const dn = [fr.uy[0] * -0.09, fr.uy[1] * -0.09];
+  ctx.strokeStyle = '#2b1b06'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(2.5, size * 0.026);
+  for (const b of [BROW_A, BROW_B]) {
+    trace(b.map(i => { const p = F(i); return [p[0] + dn[0], p[1] + dn[1]]; }), false);
+    ctx.stroke();
+  }
+
+  // 5. Whiskers
+  drawNarutoCleanWhiskers(fr, size);
+
+  // 6. 6-Rivet Headband
+  drawNarutoHeadband(fr, size, false);
+}
+
+function drawNoir(fr) {
+  const size = Math.hypot(fr.uy[0], fr.uy[1]);
+  if (size < 5) return;
+
+  // Spider-Man Noir Comic Mask with round retro goggles
+  ctx.save();
+  ovalPath(fr.c, 1.05, 0.06);
+  ctx.clip();
+  ctx.fillStyle = '#101014';
+  ctx.fillRect(fr.c[0] - size * 1.5, fr.c[1] - size * 1.5, size * 3, size * 3);
+
+  // Subtle dark stitching lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = Math.max(1.5, size * 0.012);
+  ctx.setLineDash([4, 5]);
+  trace([F(10), F(168), F(1), F(152)], false); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Noir circular brass/steampunk goggles
+  for (const e of [eyeOf(263, 362, 386, 374), eyeOf(33, 133, 159, 145)]) {
+    const gr = e.hw * 1.15;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.85)';
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = '#060608';
+    ctx.beginPath(); ctx.arc(e.c[0], e.c[1], gr * 1.18, 0, 7); ctx.fill();
+
+    ctx.fillStyle = '#222026';
+    ctx.beginPath(); ctx.arc(e.c[0], e.c[1], gr * 1.12, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = 1.5; ctx.stroke();
+
+    const gg = ctx.createRadialGradient(e.c[0], e.c[1], gr * 0.2, e.c[0], e.c[1], gr);
+    gg.addColorStop(0, '#fffbe6');
+    gg.addColorStop(0.5, '#e8d28a');
+    gg.addColorStop(1, '#665526');
+    ctx.fillStyle = gg;
+    ctx.beginPath(); ctx.arc(e.c[0], e.c[1], gr * 0.88, 0, 7); ctx.fill();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(e.c[0] - gr * 0.25, e.c[1] - gr * 0.25, gr * 0.42, gr * 0.22, -0.6, 0, 7);
+    ctx.fill();
+
+    ctx.restore();
+  }
+}
+
+/* ---------- frame ---------- */
+
+function drawMarkers(now) {
+  // Only while idle, so you can see the tracker has found your fingers before anything opens.
+  for (const s of slots) {
+    if (now - s.seen > staleAfter(HAND_LOST_MS)) continue;
+    const on = isPinched(s);
+    for (const i of [4, 8]) {
+      const p = s.cur[i];
+      ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(4, W * .005), 0, 7);
+      ctx.lineWidth = 2; ctx.strokeStyle = '#fff';
+      if (on) { ctx.fillStyle = '#e5273f'; ctx.fill(); }
+      ctx.stroke();
+    }
+  }
+}
+
+function draw(now) {
+  const el = source.el;
+  ctx.setTransform(-1, 0, 0, 1, W, 0);
+  ctx.drawImage(el, 0, 0, W, H);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  if (win.q) {
+    const painted = styl.render(el, W, H, look);
+    ctx.save();
+    trace(win.q); ctx.clip();
+    ctx.drawImage(painted, 0, 0, W, H);
+    if (now - faceSeen <= FACE_LOST_MS) {
+      const fr = faceFrame();
+      ctx.lineJoin = 'round';
+      [drawIronMan, drawNarutoClassic, drawNarutoSage, drawNoir][look](fr);
+    }
+    ctx.restore();
+    if (win.state !== 'full') {
+      trace(win.q); ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(3, W * .004); ctx.strokeStyle = '#000'; ctx.stroke();
+      ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.stroke();
+    }
+  } else {
+    drawMarkers(now);
+  }
+
+  const flash = 1 - (now - flashAt) / 180;
+  if (flash > 0 && !reduced.matches) { ctx.fillStyle = `rgba(255,255,255,${(flash * .85).toFixed(3)})`; ctx.fillRect(0, 0, W, H); }
+}
+
+/* ---------- covering the lens changes look ---------- */
+
+const lens = { canvas: document.createElement('canvas'), next: 0, mean: null, std: 0, since: null, covered: false, last: -1e9, started: 0, off: false };
+lens.canvas.width = 32; lens.canvas.height = 18;
+const lctx = lens.canvas.getContext('2d', { willReadFrequently: true });
+
+function sampleLens(now) {
+  if (lens.off || now < lens.next) return;
+  lens.next = now + 100;
+  let d;
+  try { lctx.drawImage(source.el, 0, 0, 32, 18); d = lctx.getImageData(0, 0, 32, 18).data; }
+  catch { lens.off = true; return; }
+  let sum = 0, sq = 0;
+  for (let i = 0; i < d.length; i += 4) { const y = .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2]; sum += y; sq += y * y; }
+  const n = d.length / 4, mean = sum / n, std = Math.sqrt(Math.max(0, sq / n - mean * mean));
+  if (lens.mean == null) { lens.mean = mean; lens.std = std; lens.started = now; return; }
+  const warm = now - lens.started < 1500;
+  const low = !warm && (mean < .55 * lens.mean || std < .4 * lens.std);
+  if (low) {
+    lens.since ??= now;
+    const held = now - lens.since;
+    if (held > 120) lens.covered = true;
+    if (held > 4000) { lens.mean = mean; lens.std = std; lens.since = null; lens.covered = false; }  // the room changed, not a hand
+  } else {
+    if (lens.covered && now - lens.last >= 1200) { lens.last = now; setLook((look + 1) % LOOKS.length); flashAt = now; }
+    lens.covered = false; lens.since = null;
+    const a = warm ? .25 : .03;
+    lens.mean = lerp(lens.mean, mean, a); lens.std = lerp(lens.std, std, a);
+  }
+}
+
+/* ---------- trackers ---------- */
+
+const tr = { status: 'off', hand: null, face: null, turn: 0, next: 0, ts: 0, cost: 0, error: '', delegate: '', hands: 0, faces: 0 };
+
+async function create(Task, fileset, path, extra) {
+  for (const delegate of ['GPU', 'CPU']) {
+    try {
+      const task = await Task.createFromOptions(fileset, { baseOptions: { modelAssetPath: path, delegate }, runningMode: 'VIDEO', ...extra });
+      tr.delegate = delegate;
+      return task;
+    } catch (e) { if (delegate === 'CPU') throw e; console.warn('GPU delegate failed, retrying on CPU', e); }
+  }
+}
+
+async function loadTrackers() {
+  tr.status = 'loading'; tr.error = '';
+  setStatus('Loading hand tracking…'); updateHint();
+  try {
+    const { FilesetResolver, HandLandmarker, FaceLandmarker } = await import(`${VISION}/vision_bundle.mjs`);
+    const fileset = await FilesetResolver.forVisionTasks(`${VISION}/wasm`);
+    tr.hand = await create(HandLandmarker, fileset, HAND_MODEL, { numHands: 2 });
+    tr.face = await create(FaceLandmarker, fileset, FACE_MODEL, { numFaces: 1 });
+    tr.status = 'ready';
+    setStatus('');
+  } catch (e) {
+    console.error('Tracking failed to load', e);
+    tr.status = 'failed'; tr.error = String(e?.message || e);
+    setStatus("Hand tracking didn't load. The buttons still work.", true);
+  }
+  updateHint();
+}
+
+function infer(now) {
+  if (tr.status !== 'ready' || now < tr.next) return;
+  const el = source.el;
+  if (el.tagName === 'VIDEO' && el.readyState < 2) return;
+  const t0 = performance.now();
+  tr.ts = Math.max(tr.ts + 1, Math.round(t0));
+  try {
+    if (tr.turn === 0) {
+      const r = tr.hand.detectForVideo(el, tr.ts);
+      tr.hands = r.landmarks.length;
+      setHands(r.landmarks, now);
+    } else {
+      const r = tr.face.detectForVideo(el, tr.ts);
+      tr.faces = r.faceLandmarks.length;
+      if (r.faceLandmarks[0]) setFace(r.faceLandmarks[0], now);
+    }
+  } catch (e) {
+    console.error('Tracking stopped', e);
+    tr.status = 'failed'; tr.error = String(e?.message || e);
+    setStatus('Hand tracking stopped. The buttons still work.', true); updateHint();
+    return;
+  }
+  tr.turn ^= 1;
+  tr.cost = performance.now() - t0;
+  tr.next = performance.now() + Math.max(33, tr.cost * 1.5);   // keep the render loop responsive on slower machines
+}
+
+/* ---------- demo: a painted scene and scripted landmarks, no camera or models ---------- */
+
+function makeDemo() {
+  const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
+  const g = c.getContext('2d');
+  const FX = 95 / 1280, FY = 125 / 720;
+  const tpl = {};
+  OVAL.forEach((i, k) => { const a = k / OVAL.length * Math.PI * 2; tpl[i] = [Math.sin(a), -Math.cos(a)]; });
+  Object.assign(tpl, {
+    1: [0, .22], 168: [0, -.2], 61: [-.36, .55], 291: [.36, .55], 13: [0, .5], 14: [0, .56], 205: [-.55, .34], 425: [.55, .34],
+    263: [.62, -.14], 362: [.18, -.14], 386: [.4, -.22], 374: [.4, -.07], 473: [.4, -.14],
+    33: [-.62, -.14], 133: [-.18, -.14], 159: [-.4, -.22], 145: [-.4, -.07], 468: [-.4, -.14],
+    8: [0, -.26], 9: [0, -.3], 151: [0, -.36],
+    118: [-.45, .15], 127: [-.78, .12], 123: [-.48, .28], 234: [-.82, .26], 147: [-.44, .42], 132: [-.75, .44],
+    347: [.45, .15], 356: [.78, .12], 352: [.48, .28], 454: [.82, .26], 376: [.44, .42], 361: [.75, .44],
+  });
+  BROW_A.forEach((i, k) => { tpl[i] = [-.72 + k * .13, -.36 - Math.sin(k / 4 * Math.PI) * .05]; });
+  BROW_B.forEach((i, k) => { tpl[i] = [.72 - k * .13, -.36 - Math.sin(k / 4 * Math.PI) * .05]; });
+  LIPS_IN.forEach((i, k) => { const a = k / LIPS_IN.length * Math.PI * 2; if (!tpl[i]) tpl[i] = [-Math.cos(a) * .24, .53 - Math.sin(a) * .03]; });
+
+  const start = { t: performance.now() };
+  let lastLoop = 0;
+  const seg = (t, a, b) => ease(clamp((t - a) / (b - a), 0, 1));
+
+  function pose(t) {
+    let x = .22, y = 1.0, gap = .12, cover = 0;
+    if (t < 2) { y = .86; }
+    else if (t < 3.6) { const k = seg(t, 2, 2.7); y = lerp(.86, .4, k); x = lerp(.22, .18, k); gap = lerp(.12, .012, seg(t, 2.3, 2.8)); }
+    else if (t < 5.6) { const k = seg(t, 3.6, 5.4); y = .4; x = lerp(.18, .08, k); gap = lerp(.012, .46, k); }
+    else if (t < 6.6) { const k = seg(t, 5.6, 6.5); y = lerp(.4, 1.3, k); x = .08; gap = .46; }
+    else if (t < 13.5) { y = 2; }
+    else if (t < 15.8) { const k = seg(t, 13.5, 14.2); y = lerp(1.3, .4, k); x = .18; gap = .012; }
+    else if (t < 16.6) { const k = seg(t, 15.8, 16.5); y = lerp(.4, 1.3, k); x = .18; gap = lerp(.012, .1, k); }
+    else { y = 2; }
+    cover = Math.max(seg(t, 8.5, 8.75) * (1 - seg(t, 9.15, 9.3)), seg(t, 11.2, 11.45) * (1 - seg(t, 11.85, 12)));
+    const hand = (px, side) => ({
+      0: { x: px + side * .05, y: y + .17 }, 9: { x: px + side * .025, y: y + .07 },
+      4: { x: px, y: y + gap / 2 }, 8: { x: px, y: y - gap / 2 },
+    });
+    return { hands: y < 1.15 ? [hand(x, -1), hand(1 - x, 1)] : [], cover };
+  }
+
+  function paint(t, p, lm, blink) {
+    const sky = g.createLinearGradient(0, 0, 0, 720);
+    sky.addColorStop(0, '#6d7f8c'); sky.addColorStop(1, '#3d4148');
+    g.fillStyle = sky; g.fillRect(0, 0, 1280, 720);
+    g.fillStyle = '#d8d1bd'; g.fillRect(90, 80, 250, 300);
+    g.fillStyle = '#8fb6cf'; g.fillRect(104, 94, 222, 272);
+    g.fillStyle = '#d8d1bd'; g.fillRect(212, 94, 6, 272); g.fillRect(104, 224, 222, 6);
+    g.fillStyle = '#5b4332'; g.fillRect(900, 150, 300, 14); g.fillRect(900, 300, 300, 14);
+    [['#b4533f', 60], ['#476e8a', 40], ['#c9a54e', 55], ['#6e4a7a', 46]].forEach(([col, h], i) => { g.fillStyle = col; g.fillRect(925 + i * 40, 150 - h, 30, h); g.fillRect(1030 + i * 36, 300 - h, 28, h); });
+    g.fillStyle = '#2b3546';
+    g.beginPath(); g.moveTo(330, 720); g.quadraticCurveTo(360, 500, 560, 470); g.lineTo(720, 470); g.quadraticCurveTo(920, 500, 950, 720); g.fill();
+    const fc = [lm[10].x * .5 + lm[152].x * .5, lm[10].y * .5 + lm[152].y * .5];
+    g.fillStyle = '#d3a184'; g.fillRect(fc[0] * 1280 - 42, fc[1] * 720 + 80, 84, 90);
+    g.fillStyle = '#e0b295'; g.beginPath(); g.ellipse(fc[0] * 1280, fc[1] * 720, 95, 125, 0, 0, 7); g.fill();
+    g.fillStyle = '#2a2020'; g.beginPath(); g.ellipse(fc[0] * 1280, fc[1] * 720 - 78, 100, 62, 0, Math.PI, 0); g.fill();
+    g.fillStyle = '#231a1a';
+    for (const [a, b] of [[33, 133], [263, 362]]) {
+      const ex = (lm[a].x + lm[b].x) * 640, ey = (lm[a].y + lm[b].y) * 360;
+      g.beginPath(); g.ellipse(ex, ey, 15, blink ? 1.5 : 7, 0, 0, 7); g.fill();
+    }
+    g.strokeStyle = '#8f4f47'; g.lineWidth = 4; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(lm[61].x * 1280, lm[61].y * 720); g.quadraticCurveTo(lm[14].x * 1280, lm[14].y * 720 + 8, lm[291].x * 1280, lm[291].y * 720); g.stroke();
+
+    for (const h of p.hands) {
+      const P = i => [h[i].x * 1280, h[i].y * 720];
+      g.strokeStyle = '#d9a98c'; g.lineCap = 'round';
+      g.lineWidth = 58; g.beginPath(); g.moveTo(...P(0)); g.lineTo(...P(9)); g.stroke();
+      g.lineWidth = 20;
+      for (const i of [4, 8]) { g.beginPath(); g.moveTo(...P(9)); g.lineTo(...P(i)); g.stroke(); }
+      g.lineWidth = 40; g.beginPath(); g.moveTo(...P(0)); g.lineTo(P(0)[0], 760); g.stroke();
+    }
+    if (p.cover > 0) { g.fillStyle = `rgba(10,7,6,${p.cover})`; g.fillRect(0, 0, 1280, 720); }
+  }
+
+  return {
+    el: c, w: 1280, h: 720, start,
+    update(now) {
+      const elapsed = (now - start.t) / 1000;
+      const t = elapsed % 18, loop = Math.floor(elapsed / 18);
+      if (loop > lastLoop) setLook(0);
+      lastLoop = loop;
+      const sway = Math.sin(t * .9) * .012, bob = Math.sin(t * 1.3) * .006;
+      const blink = t % 4.2 < .13;
+      const lm = {};
+      for (const i in tpl) {
+        let [u, v] = tpl[i];
+        if (blink && (i == 386 || i == 159)) v += .06;
+        lm[i] = { x: .5 + sway + u * FX, y: .42 + bob + v * FY };
+      }
+      const p = pose(t);
+      paint(t, p, lm, blink);
+      setFace(lm, now);
+      setHands(p.hands, now);
+    },
+  };
+}
+
+/* ---------- start, UI, recording ---------- */
+
+function useSource(s) {
+  source = s;
+  $('start').hidden = true; $('hud').hidden = false;
+  lens.mean = null; lens.off = false;
+  fitStage();
+  updateHint();
+  requestAnimationFrame(tick);
+}
+let slowFrames = 0, lastFrame = 0, maxWidth = 1280;
+function fitStage() {
+  const w = source.w ?? source.el.videoWidth ?? source.el.naturalWidth, h = source.h ?? source.el.videoHeight ?? source.el.naturalHeight;
+  if (!w || !h) return;
+  const nw = Math.min(w, maxWidth), nh = Math.round(nw * h / w / 2) * 2;
+  if (nw !== W || nh !== H || stage.width !== nw || stage.height !== nh) {
+    const sx = nw / W, sy = nh / H;
+    for (const s of slots) for (const set of [s.cur, s.tgt]) for (const i in set) { set[i][0] *= sx; set[i][1] *= sy; }
+    for (let i = 0; i < faceCur.length; i += 2) { faceCur[i] *= sx; faceCur[i + 1] *= sy; faceTgt[i] *= sx; faceTgt[i + 1] *= sy; }
+    if (win.q) win.q = win.q.map(p => [p[0] * sx, p[1] * sy]);
+    if (win.from) win.from = win.from.map(p => [p[0] * sx, p[1] * sy]);
+    W = stage.width = nw; H = stage.height = nh;
+  }
+}
+
+function tick(now) {
+  requestAnimationFrame(tick);
+  if (source.update) source.update(now);
+  else if (source.el.tagName === 'VIDEO' && source.el.readyState < 2) return;
+  fitStage();
+  infer(now);
+  sampleLens(now);
+  smooth();
+  step(now);
+  draw(now);
+
+  // A slow machine drops to a smaller stage once rather than stuttering. Never mid-recording.
+  const dt = now - lastFrame; lastFrame = now;
+  if (dt > 42 && dt < 250) slowFrames++; else slowFrames = Math.max(0, slowFrames - 1);
+  if (slowFrames > 90 && maxWidth > 854 && !rec.mr) { maxWidth = 854; slowFrames = 0; fitStage(); }
+}
+
+function setStatus(text, canRetry = false) {
+  $('status').hidden = !text;
+  $('statusText').textContent = text;
+  $('retry').hidden = !canRetry;
+}
+function setLook(i) {
+  look = i;
+  document.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.look === i)));
+}
+let lastHint = '';
+function updateHint() {
+  const s = win.state;
+  let text;
+  if (s === 'full') text = 'Cover the lens to change look. Pinch both hands to come back.';
+  else if (s === 'held' || s === 'returning') text = 'Open your fingers and spread your hands to widen. Drop them to close.';
+  else if (tr.status === 'loading') text = 'Loading hand tracking. Full frame works now.';
+  else if (tr.status === 'failed') text = 'No hand tracking. Use Full frame and the look buttons.';
+  else if (s === 'idle') text = 'Raise both hands and pinch thumb to finger.';
+  else text = lastHint;
+  if (source?.update) text = `Demo: ${text}`;
+  if (text !== lastHint) { $('hint').textContent = text; lastHint = text; }
+}
+
+const CAMERA_ERRORS = {
+  NotAllowedError: 'Camera access was blocked. Allow it in the address bar, then try again.',
+  SecurityError: 'Camera access was blocked. Allow it in the address bar, then try again.',
+  NotFoundError: 'No camera found. Plug one in, or try the demo.',
+  OverconstrainedError: 'No camera found that works here. Try the demo.',
+  NotReadableError: 'Another app is using the camera. Close it, then try again.',
+  AbortError: 'The camera did not start. Try again.',
+};
+
+async function startCamera() {
+  const btn = $('go'), err = $('err');
+  err.textContent = '';
+  if (!navigator.mediaDevices?.getUserMedia) {
+    err.textContent = 'This page needs http://localhost or https to use the camera.';
+    return;
+  }
+  btn.disabled = true; btn.textContent = 'Starting…';
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+  } catch (e) {
+    err.textContent = CAMERA_ERRORS[e.name] || `The camera did not start (${e.name}).`;
+    btn.disabled = false; btn.textContent = 'Try again';
+    return;
+  }
+  const video = document.createElement('video');
+  video.muted = true; video.playsInline = true; video.srcObject = stream;
+  try { await video.play(); } catch (e) { console.warn(e); }
+  stream.getVideoTracks()[0].addEventListener('ended', () => setStatus('The camera disconnected. Reload to start again.'));
+  addEventListener('pagehide', () => stream.getTracks().forEach(t => t.stop()));
+  useSource({ el: video });
+  loadTrackers();
+}
+
+function startDemo() { useSource(makeDemo()); }
+
+async function startStill(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  useSource({ el: img, w: img.naturalWidth, h: img.naturalHeight });
+  await loadTrackers();
+}
+
+const rec = { mr: null, chunks: [], t0: 0, timer: 0 };
+function toggleRecord() {
+  const btn = $('rec');
+  if (rec.mr) { rec.mr.stop(); return; }
+  const type = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp8', 'video/webm'].find(t => MediaRecorder.isTypeSupported?.(t));
+  let mr;
+  try { mr = new MediaRecorder(stage.captureStream(30), type ? { mimeType: type } : undefined); }
+  catch (e) { console.error(e); setStatus("Recording isn't available in this browser."); return; }
+  rec.mr = mr; rec.chunks = []; rec.t0 = performance.now();
+  mr.ondataavailable = e => e.data.size && rec.chunks.push(e.data);
+  mr.onstop = () => {
+    clearInterval(rec.timer); rec.mr = null;
+    btn.textContent = 'Record'; btn.classList.remove('on');
+    const blob = new Blob(rec.chunks, { type: mr.mimeType });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `hand-window-${Date.now()}.${mr.mimeType.includes('mp4') ? 'mp4' : 'webm'}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
+  mr.start(500);
+  btn.classList.add('on');
+  const show = () => { btn.textContent = `Stop ${Math.round((performance.now() - rec.t0) / 1000)}s`; };
+  show(); rec.timer = setInterval(show, 500);
+}
+
+$('go').onclick = startCamera;
+$('demo').onclick = startDemo;
+$('full').onclick = toggleFull;
+$('rec').onclick = toggleRecord;
+$('retry').onclick = () => loadTrackers();
+document.querySelectorAll('[data-look]').forEach(b => { b.onclick = () => setLook(+b.dataset.look); });
+
+addEventListener('keydown', e => {
+  if (!source || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === ' ') {
+    if (e.target.tagName === 'BUTTON') return;
+    e.preventDefault(); setLook((look + 1) % LOOKS.length);
+  } else if (k >= '1' && k <= '4') setLook(+k - 1);
+  else if (k === 't') toggleFull();
+  else if (k === 'r') toggleRecord();
+});
+
+// Read by the browser checks; nothing in the page depends on it.
+window.__hw = {
+  get state() { return win.state; }, get look() { return look; }, get gl() { return styl.gl; },
+  get tracker() { return { status: tr.status, delegate: tr.delegate, hands: tr.hands, faces: tr.faces, cost: Math.round(tr.cost), error: tr.error }; },
+  get size() { return [W, H]; }, get area() { return win.q ? quadArea(win.q) : 0; },
+  get lens() { return { mean: lens.mean, std: lens.std, covered: lens.covered }; },
+  get pinch() { return slots.map(s => s.tgt[0] ? dist(s.tgt[4], s.tgt[8]) / dist(s.tgt[0], s.tgt[9]) : null); },
+  seek(sec) { if (source?.start) source.start.t = performance.now() - sec * 1000; },
+  setLook, toggleFull,
+};
+
+if (params.has('demo')) startDemo();
+else if (params.has('src')) startStill(params.get('src')).catch(e => { $('err').textContent = `Could not load that image: ${e.message}`; });
+</script>
+</body>
 </html>
